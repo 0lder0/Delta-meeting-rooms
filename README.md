@@ -32,6 +32,12 @@ People relying on the analysis could shift demand toward the days and times it r
 - plots.py - code for plots from original data
 - main.py - main class for running everything
 
+Required imports:
+- numpy
+- matplotlib
+- scikit-learn
+- pandas
+
 ## How to repeat the analysis
 
 1. Get the booking data from UT Computer Science Institute Internal IT Support.
