@@ -26,11 +26,11 @@ The data was produced by UT Computer Science Institute Internal IT Support from 
 People relying on the analysis could shift demand toward the days and times it recommends, changing the patterns the analysis describes. The information could also encourage people to reserve many rooms at once, reducing availability for others.
 
 ## What is in which file
-rf_model.py - code for the random forest model
-baseline_model.py - code for the baseline model
-comparison.py - code for comparisons between baseline and random forest model
-plots.py - code for plots from original data
-main.py - main class for running everything
+- rf_model.py - code for the random forest model
+- baseline_model.py - code for the baseline model
+- comparison.py - code for comparisons between baseline and random forest model
+- plots.py - code for plots from original data
+- main.py - main class for running everything
 
 ## How to repeat the analysis
 
