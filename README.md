@@ -8,13 +8,13 @@
 
 ## Motivation and goal
 
-Meeting rooms in the Delta building are booked by students and University of Tartu staff. This project examines how the rooms are used. Its goal is to predict when rooms may be vacant so that students and staff can plan their bookings ahead.
+Meeting rooms in the Delta building are booked by students. This project examines which rooms are most used and at what times. Our goal is to predict when rooms may be vacant so that students can plan their bookings ahead.
 
 The results could help people choose rooms and times to book. UT Computer Science Institute Internal IT Support could also use the analysis to provide booking information on the deltaqr.ut.ee site.
 
 ## Dataset
 
-The data was produced by UT Computer Science Institute Internal IT Support from bookings made through deltaqr.ut.ee. Collection started in February 2022, and the dataset covers bookings through November 11, 2026.
+The data was produced by UT Computer Science Institute Internal IT Support from bookings made through deltaqr.ut.ee. Collection started in February 2022, and the dataset contains approximately 63000 bookings through November 11, 2026.
 
 ## Who this is for
 
