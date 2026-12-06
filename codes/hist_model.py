@@ -54,7 +54,7 @@ def load_data(csv_path: str = "room_bookings.csv"):
 
     for row in active.itertuples(index=False):
         r_idx = room_to_idx[row.name]
-        wb_ts = int(row.when_booked.timestamp())
+        wb_ts = int((row.when_booked - pd.Timestamp("1970-01-01")) // pd.Timedelta("1s"))
         cur_day = row.booking_start.normalize()
         last_day = (row.booking_end - pd.Timedelta(seconds=1)).normalize()
 
@@ -87,7 +87,9 @@ def load_data(csv_path: str = "room_bookings.csv"):
 
     flat_dates = dates[d_flat]
     flat_mins = slot_mins[s_flat]
-    slot_start_ts = (flat_dates + pd.to_timedelta(flat_mins, unit="m")).astype("int64") // 10**9
+    #slot_start_ts = (flat_dates + pd.to_timedelta(flat_mins, unit="m")).astype("int64") // 10**
+    slot_dt = flat_dates + pd.to_timedelta(flat_mins, unit="m")
+    slot_start_ts = (slot_dt - pd.Timestamp("1970-01-01")) // pd.Timedelta("1s")
 
     # 1 = Still vacant `days_ahead` before start, 0 = Already booked
     y = (earliest_ts[d_flat, s_flat, r_flat] > (slot_start_ts - h_flat * 86400)).astype(np.int8)
