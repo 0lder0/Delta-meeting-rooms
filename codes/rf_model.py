@@ -1,155 +1,168 @@
 import numpy as np
 import pandas as pd
-from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import (
-    accuracy_score,
-    confusion_matrix,
-    precision_score,
-    recall_score,
-    roc_auc_score,
-)
-from sklearn.model_selection import train_test_split
-from sklearn.pipeline import Pipeline
-from sklearn.preprocessing import OneHotEncoder
+from sklearn.metrics import accuracy_score, confusion_matrix, precision_score
 
-def load_and_build_grid(csv_path: str = "room_bookings.csv"):
-    df = pd.read_csv(csv_path, sep=";")
-    df["booking_start"] = pd.to_datetime(df["booking_start"])
-    df["booking_end"] = pd.to_datetime(df["booking_end"])
+
+def build_features(
+    dates: pd.DatetimeIndex,
+    slot_mins: np.ndarray,
+    rooms,
+    days_ahead: np.ndarray,
+    room_cats: list,
+) -> pd.DataFrame:
+    hour = slot_mins // 60
+    dow = dates.dayofweek
+    df = pd.DataFrame({
+        "room": pd.Categorical(rooms, categories=room_cats),
+        "days_ahead": days_ahead,
+        "hour": hour,
+        "minute": slot_mins % 60,
+        "day_of_week": dow,
+        "is_weekend": (dow >= 5).astype(np.int8),
+        "is_peak_hours": ((hour >= 10) & (hour < 18)).astype(np.int8),
+        "month": dates.month,
+        "day_of_year": dates.dayofyear,
+    })
+    return pd.get_dummies(df, columns=["room"], dtype=np.int8)
+
+
+def load_data(csv_path: str = "room_bookings.csv"):
+    df = pd.read_csv(
+        csv_path,
+        sep=";",
+        parse_dates=["when_booked", "booking_start", "booking_end"],
+    )
 
     start_date = pd.Timestamp("2022-02-22")
-    cutoff_date = pd.to_datetime(df["when_booked"].max())
+    cutoff_date = pd.Timestamp("2026-11-05")
     active = df[
         (df["active"] == 1)
         & (df["booking_start"] >= start_date)
         & (df["booking_start"] < cutoff_date + pd.Timedelta(days=1))
-    ].copy()
+    ]
 
     rooms = sorted(df["name"].unique())
     room_to_idx = {r: i for i, r in enumerate(rooms)}
-    dates = pd.date_range(start=start_date, end=cutoff_date, freq="D")
-    slot_minutes = np.arange(7 * 60, 22 * 60, 30)  #07:00 to 21:30 (30 slots/day)
-    n_dates, n_slots, n_rooms = len(dates), len(slot_minutes), len(rooms)
+    dates = pd.date_range(start_date, cutoff_date, freq="D")
+    slot_mins = np.arange(7 * 60, 22 * 60, 30)  # 07:00 to 21:30 (30 slots/day)
 
-    # 1 = Vacant, 0 = Occupied
-    is_vacant = np.ones((n_dates, n_slots, n_rooms), dtype=np.int8)
+    # Track the earliest confirmed booking timestamp for each (day, slot, room)
+    INF_TS = np.iinfo(np.int64).max
+    earliest_ts = np.full((len(dates), len(slot_mins), len(rooms)), INF_TS, dtype=np.int64)
+
     for row in active.itertuples(index=False):
         r_idx = room_to_idx[row.name]
+        wb_ts = int(row.when_booked.timestamp())
         cur_day = row.booking_start.normalize()
         last_day = (row.booking_end - pd.Timedelta(seconds=1)).normalize()
+
         while cur_day <= last_day:
             d_idx = (cur_day - start_date).days
-            if 0 <= d_idx < n_dates:
+            if 0 <= d_idx < len(dates):
                 day_open = cur_day + pd.Timedelta(hours=7)
                 day_close = cur_day + pd.Timedelta(hours=22)
                 eff_start = max(row.booking_start, day_open)
                 eff_end = min(row.booking_end, day_close)
                 if eff_end > eff_start:
-                    s_idx = max(0, min(n_slots, int((eff_start - day_open).total_seconds() // 1800)))
-                    e_idx = max(0, min(n_slots, int(np.ceil((eff_end - day_open).total_seconds() / 1800.0))))
-                    is_vacant[d_idx, s_idx:e_idx, r_idx] = 0
+                    s_idx = int((eff_start - day_open).total_seconds() // 1800)
+                    e_idx = int(np.ceil((eff_end - day_open).total_seconds() / 1800.0))
+                    earliest_ts[d_idx, s_idx:e_idx, r_idx] = np.minimum(
+                        earliest_ts[d_idx, s_idx:e_idx, r_idx], wb_ts
+                    )
             cur_day += pd.Timedelta(days=1)
 
+    # Flatten grid and sample 2 lead-time horizons per room-slot
     d_grid, s_grid, r_grid = np.meshgrid(
-        np.arange(n_dates), np.arange(n_slots), np.arange(n_rooms), indexing="ij"
+        np.arange(len(dates)), np.arange(len(slot_mins)), np.arange(len(rooms)), indexing="ij"
     )
-    flat_dates = dates[d_grid.ravel()]
-    flat_slot_mins = slot_minutes[s_grid.ravel()]
-    flat_rooms = np.array(rooms)[r_grid.ravel()]
+    d_flat = np.tile(d_grid.ravel(), 2)
+    s_flat = np.tile(s_grid.ravel(), 2)
+    r_flat = np.tile(r_grid.ravel(), 2)
 
-    X = build_features(flat_dates, flat_slot_mins, flat_rooms, rooms)
-    y = is_vacant.ravel()
+    rng = np.random.RandomState(42)
+    horizons = np.array([0, 1, 2, 3, 5, 7, 10], dtype=np.int64)
+    h_flat = rng.choice(horizons, size=len(d_flat))
+
+    flat_dates = dates[d_flat]
+    flat_mins = slot_mins[s_flat]
+    slot_start_ts = (flat_dates + pd.to_timedelta(flat_mins, unit="m")).astype("int64") // 10**9
+
+    # 1 = Still vacant `days_ahead` before start, 0 = Already booked
+    y = (earliest_ts[d_flat, s_flat, r_flat] > (slot_start_ts - h_flat * 86400)).astype(np.int8)
+    X = build_features(flat_dates, flat_mins, np.array(rooms)[r_flat], h_flat, rooms)
     return X, y, dates, flat_dates, rooms
 
 
-def build_features(dates_idx: pd.DatetimeIndex, slot_mins: np.ndarray, room_arr, room_cats: list) -> pd.DataFrame:
-    tod = slot_mins / 60.0
-    dow = dates_idx.dayofweek
-    month = dates_idx.month
-    doy = dates_idx.dayofyear
-    woy = dates_idx.isocalendar().week.astype(int).values
+def predict_vacant_rooms(
+    target_datetime: str,
+    model: RandomForestClassifier,
+    room_cats: list,
+    days_ahead: float | None = None,
+    check_datetime: str | None = None,
+    threshold: float = 0.50,
+) -> pd.DataFrame:
+    dt = pd.Timestamp(target_datetime)
+    if days_ahead is None:
+        days_ahead = (
+            max(0.0, (dt - pd.Timestamp(check_datetime)).total_seconds() / 86400.0)
+            if check_datetime
+            else 0.0
+        )
 
-    return pd.DataFrame({
-        "room": pd.Categorical(room_arr, categories=room_cats),
-        "hour": slot_mins // 60,
-        "minute": slot_mins % 60,
-        "time_of_day": tod,
-        "day_of_week": dow,
-        "is_weekend": (dow >= 5).astype(int),
-        "month": month,
-        "day_of_year": doy,
-        "week_of_year": woy,
-        "is_summer": month.isin([7, 8]).astype(int),
-        "is_early_morning": (tod < 9.0).astype(int),
-        "is_peak_hours": ((tod >= 10.0) & (tod < 18.0)).astype(int),
-        "is_evening": (tod >= 19.0).astype(int),
-        "is_winter_break": (((month == 12) & (doy >= 354)) | ((month == 1) & (doy <= 10))).astype(int),
-        "sin_time": np.sin(2 * np.pi * tod / 24.0),
-        "cos_time": np.cos(2 * np.pi * tod / 24.0),
-        "sin_dow": np.sin(2 * np.pi * dow / 7.0),
-        "cos_dow": np.cos(2 * np.pi * dow / 7.0),
-        "sin_month": np.sin(2 * np.pi * month / 12.0),
-        "cos_month": np.cos(2 * np.pi * month / 12.0),
-    })
+    n = len(room_cats)
+    slot_min = dt.hour * 60 + (30 if dt.minute >= 30 else 0)
+    q_X = build_features(
+        dates=pd.DatetimeIndex([dt.normalize()] * n),
+        slot_mins=np.full(n, slot_min),
+        rooms=room_cats,
+        days_ahead=np.full(n, days_ahead),
+        room_cats=room_cats,
+    )
+    probs = model.predict_proba(q_X)[:, 1]
+
+    return (
+        pd.DataFrame({
+            "room": room_cats,
+            "days_ahead": np.round(days_ahead, 2),
+            "vacancy_probability": np.round(probs, 4),
+            "predicted_status": np.where(probs >= threshold, "Vacant", "Occupied"),
+        })
+        .sort_values("vacancy_probability", ascending=False)
+        .reset_index(drop=True)
+    )
 
 
-def build_rf_pipeline(room_cats: list, num_cols: list) -> Pipeline:
-    preprocessor = ColumnTransformer([
-        ("cat", OneHotEncoder(categories=[room_cats], handle_unknown="ignore", sparse_output=False), ["room"]),
-        ("num", "passthrough", num_cols),
-    ])
-    clf = RandomForestClassifier(
+if __name__ == "__main__":
+    X, y, dates, flat_dates, rooms = load_data("room_bookings.csv")
+
+    # Chronological 70% Train / 30% Test Split
+    split_date = dates[int(round(0.70 * len(dates)))]
+    train_mask = flat_dates < split_date
+
+    model = RandomForestClassifier(
         n_estimators=200,
         max_depth=18,
-        min_samples_leaf=20,
-        max_features="sqrt",
+        min_samples_leaf=25,
         n_jobs=-1,
         random_state=42,
     )
-    return Pipeline([("prep", preprocessor), ("clf", clf)])
+    model.fit(X[train_mask], y[train_mask])
 
-def make_split(csv_path="room_bookings.csv", split_mode="chronological"):
-    """Build the grid once and return a split shared by every model."""
-    X, y, dates, flat_dates, rooms = load_and_build_grid(csv_path)
+    y_pred = model.predict(X[~train_mask])
+    print(f"Accuracy:  {accuracy_score(y[~train_mask], y_pred):.4f}")
+    print(f"Precision: {precision_score(y[~train_mask], y_pred):.4f}")
+    print("Confusion Matrix:\n", confusion_matrix(y[~train_mask], y_pred))
 
-    if split_mode == "chronological":
-        split_date = dates[int(round(0.70 * len(dates)))]
-        train_mask = flat_dates < split_date
-        print(f"Chronological 70/30 Split Date: {split_date.date()}")
-    elif split_mode == "random":
-        rng = np.random.RandomState(42)
-        train_mask = rng.rand(len(X)) < 0.70
-    else:
-        raise ValueError("split_mode should be 'chronological' or 'random'")
+    # Refit on 100% of data for live predictions
+    model.fit(X, y)
 
-    return {
-        "X_train": X.loc[train_mask], "y_train": y[train_mask],
-        "X_test": X.loc[~train_mask], "y_test": y[~train_mask],
-        "rooms": rooms,
-    }
+    print("\n=== Target: 2026-12-07 12:00 | Booking 3 days ahead ===")
+    print(predict_vacant_rooms("2026-12-07 12:00:00", model, rooms, days_ahead=3).to_string(index=False))
 
-
-def train_and_evaluate_rf(split, threshold=0.50):
-    X_train, y_train = split["X_train"], split["y_train"]
-    X_test, y_test = split["X_test"], split["y_test"]
-    rooms = split["rooms"]
-    num_cols = [c for c in X_train.columns if c != "room"]
-
-    print(f"Train samples: {len(X_train):,}")
-    print(f"Test samples:  {len(X_test):,}")
-
-    rf_pipeline = build_rf_pipeline(rooms, num_cols)
-    rf_pipeline.fit(X_train, y_train)
-
-    y_prob_rf = rf_pipeline.predict_proba(X_test)[:, 1]
-    y_pred_rf = (y_prob_rf >= threshold).astype(int)
-
-    print("Random Forest")
-    print(f"ROC-AUC:   {roc_auc_score(y_test, y_prob_rf):.4f}")
-    print(f"Accuracy:  {accuracy_score(y_test, y_pred_rf):.4f}")
-    print(f"Precision: {precision_score(y_test, y_pred_rf):.4f}")
-    print(f"Recall:    {recall_score(y_test, y_pred_rf):.4f}")
-    print("Confusion Matrix:\n", confusion_matrix(y_test, y_pred_rf))
-
-    return rf_pipeline, y_prob_rf, y_pred_rf
+    print("\n=== Target: 2026-12-09 12:00 | Cap resets on 2026-12-04 20:00 ===")
+    print(
+        predict_vacant_rooms(
+            "2026-12-09 12:00:00", model, rooms, check_datetime="2026-12-04 20:00:00"
+        ).to_string(index=False)
+    )
