@@ -14,11 +14,11 @@ The results could help people choose rooms and times to book. UT Computer Scienc
 
 ## Dataset
 
-The data was produced by UT Computer Science Institute Internal IT Support from bookings made through deltaqr.ut.ee. Collection started in February 2022, and the dataset contains approximately 63000 bookings through November 11, 2026.
+The data was produced by UT Computer Science Institute Internal IT Support from bookings made through deltaqr.ut.ee. Collection started in February 2022, and the dataset contains approximately 63000 bookings until November 11, 2026.
 
 ## Who this is for
 
-- Students and teachers booking meeting rooms, who may use the results to compare rooms and dates or times, and to understand when a booked room could become available after a cancellation.
+- Students booking meeting rooms, who may use the results to compare rooms and dates or times, and use the predictions to plan their bookings in advance (e.g. when they have surpassed their 4 hour booking limit for the week)
 - UT Computer Science Institute Internal IT Support, which could use the analysis to share booking information with people planning ahead.
 
 ## Potential harms
