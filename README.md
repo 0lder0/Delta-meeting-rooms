@@ -8,7 +8,7 @@
 
 ## Motivation and goal
 
-Meeting rooms in the Delta building are booked by students. This project examines which rooms are most used and at what times. Our goal is to predict when rooms may be vacant so that students can plan their bookings ahead.
+Meeting rooms in the Delta building are booked by students. This project examines which rooms are most used and at what times. Our goal is to train a machine learning classifier that can predict when rooms may be vacant so that students can plan their bookings ahead.
 
 The results could help people choose rooms and times to book. UT Computer Science Institute Internal IT Support could also use the analysis to provide booking information on the deltaqr.ut.ee site.
 
